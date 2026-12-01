@@ -29,6 +29,8 @@
   canvas { width: 100%; height: 220px; display: block; }
   footer { text-align: center; font-size: 12px; color: #6e7681; margin-top: 8px; line-height: 1.7; }
   button { background: #f0b90b; color: #0d1117; border: 0; border-radius: 8px; padding: 8px 16px; font-weight: 700; cursor: pointer; }
+  button.tf { background: #21262d; color: #e6edf3; border: 1px solid #30363d; }
+  button.tf.active { background: #f0b90b; color: #0d1117; border-color: #f0b90b; }
 </style>
 </head>
 <body>
@@ -62,6 +64,19 @@
   <div class="card">
     <div class="label" style="margin-bottom:10px;">Grafik Live - sejak halaman dibuka</div>
     <canvas id="chart" width="800" height="220"></canvas>
+  </div>
+
+  <div class="card">
+    <div class="label" style="margin-bottom:10px;">Riwayat Harga Emas - Pilih Rentang Waktu</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+      <button class="tf" data-months="1" onclick="setRange(1, this)">1 Bulan</button>
+      <button class="tf" data-months="3" onclick="setRange(3, this)">3 Bulan</button>
+      <button class="tf" data-months="6" onclick="setRange(6, this)">6 Bulan</button>
+      <button class="tf active" data-months="12" onclick="setRange(12, this)">1 Tahun</button>
+    </div>
+    <canvas id="histChart" width="800" height="260"></canvas>
+    <div class="sub" id="histStats" style="margin-top:12px;">Memuat data riwayat...</div>
+    <div class="sub" style="margin-top:6px;">Data harian OHLC COMEX Gold Futures (GC=F) via Yahoo Finance, 1 Des 2025 - 1 Des 2026. <a href="xauusd_1y_daily.csv" style="color:#f0b90b;">Download CSV</a></div>
   </div>
 
   <div style="text-align:center; margin-bottom:10px;"><button onclick="fetchAll()">Refresh Sekarang</button></div>
@@ -178,7 +193,76 @@ setInterval(() => {
   if (countdown <= 0) fetchAll();
 }, 1000);
 
+let histData = [];
+
+async function loadHistory() {
+  try {
+    const res = await fetch("xauusd_1y_daily.csv", {cache: "no-store"});
+    const text = await res.text();
+    const lines = text.trim().split("\n").slice(1);
+    histData = lines.map(line => {
+      const [date, open, high, low, close, volume] = line.split(",");
+      return {date, open: +open, high: +high, low: +low, close: +close, volume: +volume};
+    }).filter(r => !isNaN(r.close));
+    renderHistory(12);
+  } catch (e) {
+    document.getElementById("histStats").textContent = "Data riwayat tidak bisa dimuat.";
+  }
+}
+
+function setRange(months, btn) {
+  document.querySelectorAll("button.tf").forEach(b => b.classList.remove("active"));
+  if (btn) btn.classList.add("active");
+  renderHistory(months);
+}
+
+function renderHistory(months) {
+  if (!histData.length) return;
+  const lastDate = new Date(histData[histData.length - 1].date + "T00:00:00");
+  const cutoff = new Date(lastDate);
+  cutoff.setMonth(cutoff.getMonth() - months);
+  const rows = histData.filter(r => new Date(r.date + "T00:00:00") >= cutoff);
+  if (!rows.length) return;
+
+  const first = rows[0], last = rows[rows.length - 1];
+  const diff = last.close - first.close;
+  const pct = diff / first.close * 100;
+  const hi = Math.max(...rows.map(r => r.high));
+  const lo = Math.min(...rows.map(r => r.low));
+  const stats = document.getElementById("histStats");
+  stats.innerHTML = first.date + " sampai " + last.date + " (" + rows.length + " hari trading) &nbsp;|&nbsp; " +
+    "Awal " + fmtUsd(first.close) + " &rarr; Akhir " + fmtUsd(last.close) + " &nbsp;|&nbsp; " +
+    "Perubahan: <span class='change " + (diff >= 0 ? "up" : "down") + "'>" + (diff >= 0 ? "+" : "") + pct.toFixed(2) + "%</span> &nbsp;|&nbsp; " +
+    "Tertinggi " + fmtUsd(hi) + " &nbsp;|&nbsp; Terendah " + fmtUsd(lo);
+
+  const canvas = document.getElementById("histChart");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height, pad = 8;
+  ctx.clearRect(0, 0, W, H);
+  let min = Math.min(...rows.map(r => r.low)), max = Math.max(...rows.map(r => r.high));
+  if (max - min < 1) { max += 0.5; min -= 0.5; }
+  ctx.strokeStyle = "#30363d"; ctx.beginPath();
+  for (let i = 1; i < 4; i++) { const y = H * i / 4; ctx.moveTo(0, y); ctx.lineTo(W, y); }
+  ctx.stroke();
+  ctx.strokeStyle = diff >= 0 ? "#3fb950" : "#f85149";
+  ctx.fillStyle = ctx.strokeStyle + "22";
+  ctx.lineWidth = 2; ctx.beginPath();
+  rows.forEach((r, i) => {
+    const x = pad + (W - 2 * pad) * (rows.length === 1 ? 0 : i / (rows.length - 1));
+    const y = H - pad - (H - 2 * pad) * (r.close - min) / (max - min);
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.fillStyle = "#9da7b1"; ctx.font = "12px system-ui";
+  ctx.fillText(fmtUsd(max), pad, 14);
+  ctx.fillText(fmtUsd(min), pad, H - 4);
+  ctx.fillText(first.date, pad, H - 4 + 0);
+  const endLabel = last.date;
+  ctx.fillText(endLabel, W - pad - ctx.measureText(endLabel).width, 14);
+}
+
 fetchAll();
+loadHistory();
 </script>
 </body>
 </html>
